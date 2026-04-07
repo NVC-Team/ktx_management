@@ -16,17 +16,19 @@ class BillingService
 
     /**
      * Generate invoices for all students in active contracts for a specific month.
-     * Only bills students whose contract start_date is within or before the billing month.
+     * Requires MonthlyUsage data to have been entered by Manager first.
      * Month format: YYYY-MM
      */
     public function generateInvoicesForMonth($billingMonth)
     {
-        // Parse billing month to determine date range
-        $billingStart = Carbon::parse($billingMonth . '-01')->startOfMonth();
         $billingEnd = Carbon::parse($billingMonth . '-01')->endOfMonth();
 
-        // Get all monthly usages for the given month
+        // Get all monthly usages for the given month (entered by manager)
         $usages = MonthlyUsage::where('billing_month', $billingMonth)->get();
+
+        if ($usages->isEmpty()) {
+            return 0;
+        }
 
         // Get current active utility rates
         $electricRate = UtilityRate::where('type', 'electric')
@@ -41,35 +43,6 @@ class BillingService
 
         $invoicesGenerated = 0;
 
-        // Find all rooms with active contracts that started on or before end of billing month
-        $roomsWithActiveContracts = \App\Models\Room::whereHas('beds.contracts', function ($query) use ($billingEnd) {
-            $query->where('status', 'active')
-                  ->where('start_date', '<=', $billingEnd);
-        })->get();
-
-        if ($usages->isEmpty()) {
-            // Auto generate mock usage data for testing
-            foreach ($roomsWithActiveContracts as $room) {
-                $existingUsage = MonthlyUsage::where('room_id', $room->id)
-                    ->where('billing_month', $billingMonth)
-                    ->first();
-
-                if (!$existingUsage) {
-                    $usage = MonthlyUsage::create([
-                        'room_id' => $room->id,
-                        'billing_month' => $billingMonth,
-                        'electric_old' => 100,
-                        'electric_new' => 150,
-                        'water_old' => 50,
-                        'water_new' => 60,
-                    ]);
-                    $usages->push($usage);
-                } else {
-                    $usages->push($existingUsage);
-                }
-            }
-        }
-
         // Track processed rooms to avoid duplicate processing
         $processedRooms = [];
 
@@ -82,21 +55,19 @@ class BillingService
             $room = $usage->room;
 
             // Calculate total utility cost for the room
-            $totalElectricCost = ($usage->electric_new - $usage->electric_old) * $electricRate;
-            $totalWaterCost = ($usage->water_new - $usage->water_old) * $waterRate;
+            $electricUsed = $usage->electric_new - $usage->electric_old;
+            $waterUsed = $usage->water_new - $usage->water_old;
+
+            $totalElectricCost = $electricUsed * $electricRate;
+            $totalWaterCost = $waterUsed * $waterRate;
             $totalUtilityCost = $totalElectricCost + $totalWaterCost;
 
-            if ($totalUtilityCost <= 0) {
-                continue;
-            }
-
-            // IMPORTANT: Only get contracts that were active AND started on/before billing month end
-            // This prevents billing students who joined after the billing period
+            // Get active contracts for this room that started on/before billing month end
             $activeContracts = Contract::whereHas('bed', function ($query) use ($room) {
                 $query->where('room_id', $room->id);
             })
             ->where('status', 'active')
-            ->where('start_date', '<=', $billingEnd) // Student must have started on or before billing month
+            ->where('start_date', '<=', $billingEnd)
             ->get();
 
             $studentCount = $activeContracts->count();
@@ -105,7 +76,7 @@ class BillingService
                 continue;
             }
 
-            // Split utility cost equally
+            // Split utility cost equally among students
             $utilityFeePerStudent = round($totalUtilityCost / $studentCount, 2);
 
             foreach ($activeContracts as $contract) {

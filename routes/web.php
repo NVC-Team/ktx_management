@@ -68,9 +68,12 @@ Route::middleware(['auth', 'role:manager,admin'])->prefix('manager')->name('mana
     Route::post('/contracts/{contract}/approve', [ManagerContract::class, 'approve'])->name('contracts.approve');
     Route::post('/contracts/{contract}/cancel', [ManagerContract::class, 'cancel'])->name('contracts.cancel');
 
-    // Billing
+    // Billing & Monthly Usage
     Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
+    Route::post('/billing/save-usage', [BillingController::class, 'saveUsage'])->name('billing.save_usage');
     Route::post('/billing/generate', [BillingController::class, 'generate'])->name('billing.generate');
+    Route::delete('/billing/invoices/{invoice}', [BillingController::class, 'destroyInvoice'])->name('billing.invoice.destroy');
+    Route::delete('/billing/invoices-month', [BillingController::class, 'destroyMonthInvoices'])->name('billing.invoices.destroy_month');
 
     // Maintenance
     Route::resource('maintenance', ManagerMaintenance::class);
